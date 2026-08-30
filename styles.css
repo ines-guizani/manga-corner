@@ -722,6 +722,62 @@ select.input { cursor: pointer; appearance: none; background-image: url("data:im
 .item-delete:hover { color: var(--danger); background: rgba(224,112,112,0.1); }
 .empty-hint { text-align: center; color: var(--muted-fg); font-size: 0.85rem; padding: 1.5rem 0; }
 
+
+/* ===== CHAPTER EDITING ===== */
+.chapter-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex-shrink: 0;
+}
+.item-edit {
+  padding: 0.4rem;
+  border: none;
+  background: none;
+  color: var(--muted-fg);
+  border-radius: 0.5rem;
+  cursor: pointer;
+  font-size: 0.8rem;
+}
+.item-edit:hover {
+  color: var(--primary);
+  background: rgba(232, 138, 154, 0.1);
+}
+.item-save {
+  padding: 0.4rem;
+  border: none;
+  background: rgba(108, 201, 160, 0.15);
+  color: var(--success);
+  border-radius: 0.5rem;
+  cursor: pointer;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+.item-save:hover {
+  background: rgba(108, 201, 160, 0.25);
+}
+.item-cancel {
+  padding: 0.4rem;
+  border: none;
+  background: rgba(224, 112, 112, 0.1);
+  color: var(--danger);
+  border-radius: 0.5rem;
+  cursor: pointer;
+  font-size: 0.8rem;
+}
+.item-cancel:hover {
+  background: rgba(224, 112, 112, 0.2);
+}
+.chapter-edit {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.chapter-edit .input {
+  padding: 0.4rem 0.6rem;
+  font-size: 0.85rem;
+}
 /* ===== UPLOAD AREA ===== */
 .upload-area {
   padding: 1.5rem;
