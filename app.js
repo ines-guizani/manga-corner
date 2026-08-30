@@ -2585,11 +2585,11 @@ function getShelfMangas(statusFilter) {
   });
 }
 
-function createBook3D(manga) {
+function createBook3D(manga, zIndex) {
   const hasCover = manga.cover && manga.cover.length > 100;
   const spineBg = hasCover
-    ? `linear-gradient(90deg, #1a0f08 0%, #3d2e2a 40%, #5a4a40 100%)`
-    : `linear-gradient(90deg, #2a1a10, #4a3a30)`;
+    ? `linear-gradient(90deg, #5a4a40 0%, #3d2e2a 60%, #1a0f08 100%)`
+    : `linear-gradient(90deg, #4a3a30, #2a1a10)`;
 
   // Generate a deterministic color for the spine based on title if no cover
   let spineColorClass = '';
@@ -2604,10 +2604,10 @@ function createBook3D(manga) {
     : `background: linear-gradient(135deg, ${spineColorClass || '#5a4a40'}, ${spineColorClass ? spineColorClass + 'aa' : '#3d2e2a'})`;
 
   return `
-    <div class="book-3d" data-manga-id="${manga.id}" title="${escapeHtml(manga.title)}">
+    <div class="book-3d" data-manga-id="${manga.id}" title="${escapeHtml(manga.title)}" style="--book-z: ${zIndex || 1};">
       <div class="book-front" style="${coverStyle}"></div>
       <div class="book-back"></div>
-      <div class="book-spine" style="background: ${hasCover ? spineBg : `linear-gradient(90deg, ${spineColorClass}dd, ${spineColorClass}88)`}">
+      <div class="book-spine" style="background: ${hasCover ? spineBg : `linear-gradient(90deg, ${spineColorClass}88, ${spineColorClass}dd)`}">
         <span class="book-spine-text">${escapeHtml(manga.title)}</span>
       </div>
       <div class="book-pages"></div>
@@ -2632,9 +2632,14 @@ function renderShelf(shelfId, label, dotClass, mangaList) {
     booksHtml = '<div class="empty-shelf">No manga on this shelf yet</div>';
   } else {
     // Duplicate books 4x for seamless infinite scroll
+    let bookIndex = 0;
+    const totalBooks = count * 4;
     for (let i = 0; i < 4; i++) {
       mangaList.forEach(m => {
-        booksHtml += createBook3D(m);
+        // Descending z-index: earlier (left) books stack above later (right)
+        // books, so each book's right-side spine covers the next book's left edge.
+        booksHtml += createBook3D(m, totalBooks - bookIndex);
+        bookIndex++;
       });
     }
   }
