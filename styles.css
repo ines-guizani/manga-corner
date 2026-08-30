@@ -710,16 +710,54 @@ select.input { cursor: pointer; appearance: none; background-image: url("data:im
 .item-content { flex: 1; min-width: 0; }
 .item-title { font-weight: 600; font-size: 0.875rem; }
 .item-desc { font-size: 0.8rem; color: var(--muted-fg); margin-top: 0.15rem; }
-.item-delete {
-  padding: 0.4rem;
-  border: none;
-  background: none;
-  color: var(--muted-fg);
-  border-radius: 0.5rem;
+
+/* Chapter action buttons (edit / delete / save / cancel) */
+.chapter-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
   margin-left: 0.5rem;
   flex-shrink: 0;
 }
-.item-delete:hover { color: var(--danger); background: rgba(224,112,112,0.1); }
+.item-edit,
+.item-delete,
+.item-save,
+.item-cancel {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1.5px solid var(--border);
+  background: var(--card);
+  border-radius: 0.55rem;
+  font-size: 0.8rem;
+  line-height: 1;
+  cursor: pointer;
+  transition: all 0.2s;
+  flex-shrink: 0;
+}
+.item-edit { color: var(--primary); }
+.item-edit:hover {
+  color: var(--primary);
+  background: rgba(232, 138, 154, 0.14);
+  border-color: var(--primary);
+}
+.item-save { color: var(--success); border-color: rgba(108, 201, 160, 0.4); }
+.item-save:hover {
+  color: var(--success);
+  background: rgba(108, 201, 160, 0.14);
+  border-color: var(--success);
+}
+.item-delete,
+.item-cancel { color: var(--danger); }
+.item-delete:hover,
+.item-cancel:hover {
+  color: var(--danger);
+  background: rgba(224, 112, 112, 0.14);
+  border-color: var(--danger);
+}
 .empty-hint { text-align: center; color: var(--muted-fg); font-size: 0.85rem; padding: 1.5rem 0; }
 
 /* ===== UPLOAD AREA ===== */
@@ -1848,7 +1886,7 @@ select.input { cursor: pointer; appearance: none; background-image: url("data:im
   max-height: 120px;
   letter-spacing: 0.06em;
   padding: 4px 0;
- padding-right: 4px;
+  padding-right: 4px;
 }
 
 /* Pages (left side) */
