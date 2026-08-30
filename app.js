@@ -1051,14 +1051,90 @@ function renderChapters(containerId, chapters, editable) {
     return;
   }
   container.innerHTML = sorted.map((ch) => `
-    <div class="item-row">
-      <div class="item-content">
+    <div class="item-row" data-idx="${ch.originalIdx}">
+      <div class="item-content chapter-view" data-idx="${ch.originalIdx}">
         <span class="item-title">Chapter ${ch.number}</span>
         <p class="item-desc">${escapeHtml(ch.reason)}</p>
       </div>
-      <button class="item-delete" data-idx="${ch.originalIdx}" title="Remove">&#10005;</button>
+      <div class="item-content chapter-edit hidden" data-idx="${ch.originalIdx}">
+        <input type="number" class="input chapter-edit-num" data-idx="${ch.originalIdx}" value="${ch.number}" min="1" style="width:80px;margin-bottom:0.35rem;">
+        <input type="text" class="input chapter-edit-reason" data-idx="${ch.originalIdx}" value="${escapeHtml(ch.reason)}" placeholder="Why do you love this chapter?">
+      </div>
+      <div class="chapter-actions" data-idx="${ch.originalIdx}">
+        <button class="item-edit" data-idx="${ch.originalIdx}" title="Edit">&#9998;</button>
+        <button class="item-delete" data-idx="${ch.originalIdx}" title="Remove">&#10005;</button>
+        <button class="item-save hidden" data-idx="${ch.originalIdx}" title="Save">&#10003;</button>
+        <button class="item-cancel hidden" data-idx="${ch.originalIdx}" title="Cancel">&#10005;</button>
+      </div>
     </div>
   `).join('');
+
+  // Edit button
+  container.querySelectorAll('.item-edit').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const idx = parseInt(btn.dataset.idx);
+      const row = container.querySelector(`.item-row[data-idx="${idx}"]`);
+      row.querySelector('.chapter-view').classList.add('hidden');
+      row.querySelector('.chapter-edit').classList.remove('hidden');
+      row.querySelector('.item-edit').classList.add('hidden');
+      row.querySelector('.item-delete').classList.add('hidden');
+      row.querySelector('.item-save').classList.remove('hidden');
+      row.querySelector('.item-cancel').classList.remove('hidden');
+      const numInput = row.querySelector('.chapter-edit-num');
+      if (numInput) numInput.focus();
+    });
+  });
+
+  // Cancel button
+  container.querySelectorAll('.item-cancel').forEach(btn => {
+    btn.addEventListener('click', () => {
+      renderChapters(containerId, chapters, editable);
+    });
+  });
+
+  // Save button
+  container.querySelectorAll('.item-save').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const idx = parseInt(btn.dataset.idx);
+      const row = container.querySelector(`.item-row[data-idx="${idx}"]`);
+      const newNum = parseInt(row.querySelector('.chapter-edit-num').value);
+      const newReason = row.querySelector('.chapter-edit-reason').value.trim();
+
+      if (!newNum || newNum < 1) {
+        showToast('Please enter a valid chapter number! ⚠️', 'error');
+        return;
+      }
+      if (!newReason) {
+        showToast('Please enter a reason! ⚠️', 'error');
+        return;
+      }
+
+      // Check for duplicates (excluding the current chapter being edited)
+      const otherChapters = chapters.filter((_, i) => i !== idx);
+      if (isDuplicateChapter(otherChapters, newNum)) {
+        if (!confirm(`Chapter ${newNum} is already in your favorites. Save anyway?`)) return;
+      }
+
+      if (editable) {
+        chapters[idx] = { number: newNum, reason: newReason };
+        renderChapters(containerId, chapters, editable);
+        updateTabCount(containerId === 'chapters-list' ? 'tab-count-chapters' : 'detail-tab-count-chapters', chapters.length);
+        showToast('Chapter updated! ✏️');
+      } else {
+        // View mode - update manga directly
+        const manga = state.mangas.find(m => m.id === state.selectedMangaId);
+        if (manga && manga.favoriteChapters) {
+          manga.favoriteChapters[idx] = { number: newNum, reason: newReason };
+          await saveMangaToCloud(manga);
+          renderChapters(containerId, manga.favoriteChapters, false);
+          updateTabCount('detail-tab-count-chapters', manga.favoriteChapters.length);
+          showToast('Chapter updated! ✏️');
+        }
+      }
+    });
+  });
+
+  // Delete button
   container.querySelectorAll('.item-delete').forEach(btn => {
     btn.addEventListener('click', async () => {
       const idx = parseInt(btn.dataset.idx);
