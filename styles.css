@@ -710,54 +710,16 @@ select.input { cursor: pointer; appearance: none; background-image: url("data:im
 .item-content { flex: 1; min-width: 0; }
 .item-title { font-weight: 600; font-size: 0.875rem; }
 .item-desc { font-size: 0.8rem; color: var(--muted-fg); margin-top: 0.15rem; }
-
-/* Chapter action buttons (edit / delete / save / cancel) */
-.chapter-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
+.item-delete {
+  padding: 0.4rem;
+  border: none;
+  background: none;
+  color: var(--muted-fg);
+  border-radius: 0.5rem;
   margin-left: 0.5rem;
   flex-shrink: 0;
 }
-.item-edit,
-.item-delete,
-.item-save,
-.item-cancel {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border: 1.5px solid var(--border);
-  background: var(--card);
-  border-radius: 0.55rem;
-  font-size: 0.8rem;
-  line-height: 1;
-  cursor: pointer;
-  transition: all 0.2s;
-  flex-shrink: 0;
-}
-.item-edit { color: var(--primary); }
-.item-edit:hover {
-  color: var(--primary);
-  background: rgba(232, 138, 154, 0.14);
-  border-color: var(--primary);
-}
-.item-save { color: var(--success); border-color: rgba(108, 201, 160, 0.4); }
-.item-save:hover {
-  color: var(--success);
-  background: rgba(108, 201, 160, 0.14);
-  border-color: var(--success);
-}
-.item-delete,
-.item-cancel { color: var(--danger); }
-.item-delete:hover,
-.item-cancel:hover {
-  color: var(--danger);
-  background: rgba(224, 112, 112, 0.14);
-  border-color: var(--danger);
-}
+.item-delete:hover { color: var(--danger); background: rgba(224,112,112,0.1); }
 .empty-hint { text-align: center; color: var(--muted-fg); font-size: 0.85rem; padding: 1.5rem 0; }
 
 /* ===== UPLOAD AREA ===== */
@@ -1800,18 +1762,17 @@ select.input { cursor: pointer; appearance: none; background-image: url("data:im
   height: 165px;
   position: relative;
   transform-style: preserve-3d;
-  transform: perspective(1000px) rotateY(22deg);
+  transform: perspective(1000px) rotateY(-22deg);
   transition: all 0.45s cubic-bezier(0.34, 1.56, 0.64, 1);
   cursor: pointer;
   flex-shrink: 0;
   margin-bottom: 2px;
-  margin-right: -14px;
-  z-index: var(--book-z, 1);
+  margin-right: -6px;
 }
 .book-3d:hover {
-  transform: perspective(1000px) rotateY(8deg) translateZ(60px) translateY(-24px);
+  transform: perspective(1000px) rotateY(-8deg) translateZ(60px) translateY(-24px);
   z-index: 1000;
-  margin-right: 4px;
+  margin-right: 8px;
 }
 
 /* Front cover */
@@ -1852,30 +1813,31 @@ select.input { cursor: pointer; appearance: none; background-image: url("data:im
   );
 }
 
-/* Spine (right side) */
+/* Spine (left side) */
 .book-spine {
   position: absolute;
-  right: 0;
+  left: 0;
   top: 0;
   bottom: 0;
   width: 32px;
   background: linear-gradient(90deg,
-    #4a3a30 0%,
-    #5a4a40 40%,
-    #3d2e2a 75%,
-    #1a0f08 100%
+    #1a0f08 0%,
+    #3d2e2a 25%,
+    #5a4a40 60%,
+    #4a3a30 100%
   );
-  transform: rotateY(90deg) translateZ(16px);
-  transform-origin: right center;
+  transform: rotateY(-90deg) translateZ(16px);
+  transform-origin: left center;
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  box-shadow: inset 2px 0 4px rgba(0,0,0,0.3);
+  box-shadow: inset -2px 0 4px rgba(0,0,0,0.3);
 }
 .book-spine-text {
   writing-mode: vertical-rl;
   text-orientation: mixed;
+  transform: rotate(180deg);
   font-size: 0.65rem;
   font-weight: 700;
   color: rgba(255,255,255,0.82);
@@ -1886,20 +1848,26 @@ select.input { cursor: pointer; appearance: none; background-image: url("data:im
   max-height: 120px;
   letter-spacing: 0.06em;
   padding: 4px 0;
-  padding-right: 4px;
 }
 
-/* Pages (left side) */
+/* Pages (right side) */
 .book-pages {
   position: absolute;
-  left: 0;
+  right: 0;
   top: 0;
   bottom: 0;
-  width: 14px;
-  background: linear-gradient(90deg, #241a12 0%, #3d2e2a 100%);
-  transform: rotateY(-90deg) translateZ(102px);
-  transform-origin: left center;
-  box-shadow: inset -2px 0 5px rgba(0,0,0,0.25);
+  width: 30px;
+  background:
+    linear-gradient(to bottom, #d5cdc0 0%, #e8e0d5 3%, #ddd5c8 6%),
+    repeating-linear-gradient(
+      to bottom,
+      #e8e0d5 0px,
+      #ddd5c8 1.5px,
+      #e8e0d5 3px
+    );
+  transform: rotateY(90deg) translateZ(94px);
+  transform-origin: right center;
+  box-shadow: inset 2px 0 5px rgba(0,0,0,0.15);
 }
 
 /* Back of book */
@@ -2217,7 +2185,6 @@ select.input { cursor: pointer; appearance: none; background-image: url("data:im
   .book-3d {
     width: 85px;
     height: 128px;
-    margin-right: -10px;
   }
   .book-spine {
     width: 26px;
@@ -2227,8 +2194,8 @@ select.input { cursor: pointer; appearance: none; background-image: url("data:im
     max-height: 90px;
   }
   .book-pages {
-    width: 10px;
-    transform: rotateY(-90deg) translateZ(79px);
+    width: 24px;
+    transform: rotateY(90deg) translateZ(73px);
   }
   .book-top, .book-bottom {
     height: 26px;
@@ -2240,3 +2207,15 @@ select.input { cursor: pointer; appearance: none; background-image: url("data:im
     height: 195px;
   }
 }
+
+/* ===== APP THEME (matches the Flutter app) ===== */
+:root{--bg:#FFF3F8;--fg:#3B1530;--card:#fff;--card-fg:#3B1530;--primary:#FF3D9A;--primary-hover:#E82F88;--ring:#FF3D9A;--secondary:#FFE6F1;--secondary-fg:#3B1530;--muted:#F9EFF5;--muted-fg:#86607A;--border:#FFD6E7;--accent-warm:#FFB84D;--accent-rose:#FF6DA8;--accent-lavender:#8B6CF6;--success:#7EE0A3;--font:'Nunito',system-ui,sans-serif;--w1:#B5885F;--w2:#9C6F49;--back:#6B4A2F;--p1:#C89B6E;--p3:#8A5A36}
+[data-theme="dark"]{--bg:#17110B;--fg:#F6EDE2;--card:#2A1F16;--card-fg:#F6EDE2;--primary:#FF3D9A;--primary-hover:#FF62AD;--ring:#FF3D9A;--secondary:#3E2E1E;--secondary-fg:#F6EDE2;--muted:#221913;--muted-fg:#C9AC93;--border:#3E2E1E;--accent-warm:#FFD27A;--accent-lavender:#E8A25C;--w1:#4A3320;--w2:#33210F;--back:#170E06;--p1:#7A5320;--p3:#3E2810}
+h1,h2,h3,.card-title{font-family:'Fredoka',var(--font)}
+.card{border:1px solid var(--border);border-radius:18px}
+.btn{border-radius:12px}
+.input{border-radius:12px}
+#shelves-container{background:var(--back);border:10px solid var(--w2);border-top-color:var(--w1);border-radius:18px;padding:12px 0}
+#shelves-container .shelf-label{color:#FFF3E6;padding:0 14px}
+#shelves-container .shelf-count,#shelves-container .empty-shelf{color:#EBD3BC}
+#shelves-container .shelf-track{border-bottom:14px solid;border-image:linear-gradient(var(--p1),var(--p3)) 1}
