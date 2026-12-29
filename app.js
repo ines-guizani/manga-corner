@@ -7,7 +7,7 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {
   getFirestore, collection, doc,
-  getDocs, setDoc, deleteDoc, onSnapshot
+  getDoc, getDocs, setDoc, deleteDoc, onSnapshot
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import {
   getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged
@@ -138,16 +138,10 @@ async function loadAppData() {
     // Only use genres found in existing manga + cloud genres (no defaults)
     state.genres = Array.from(mangaGenres).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
 
-    // Always save merged genres back to cloud
-    await saveGenresToCloud(state.genres);
-    await migrateLocalStorageToCloud();
-
-    // Migrate existing manga to new format (adds missing fields like rating, year, etc.)
-    await migrateExistingMangasToNewFormat();
   } catch (e) {
     console.error("Cloud load failed:", e);
-    state.mangas = loadFromStorage('mangas_v2', []);
-    state.genres = loadFromStorage('genres_v2', [...DEFAULT_GENRES]);
+    state.mangas = [];
+    state.genres = [];
     showSyncError();
   }
   showLoadingScreen(false);
@@ -159,20 +153,25 @@ async function loadAppData() {
   setupDetailPage();
   setupLightbox();
   handleRoute();
-  setupRealtimeSync();
+  hydrateCovers();
+  document.addEventListener('visibilitychange', refreshList);
 }
 
 // ===== CLOUD FUNCTIONS =====
 async function saveMangaToCloud(manga) {
   try {
     showSyncing();
-    // Ensure rating and year are always present
-    const cleanManga = {
+    const data = {
       ...manga,
       rating: manga.rating ?? 0,
       year: manga.year ?? ''
     };
-    await setDoc(doc(db, "mangas", cleanManga.id), cleanManga);
+    // Cover and photos are only written when the whole manga was loaded,
+    // so a light list entry can never erase or overwrite them.
+    if (!manga._full) { delete data.cover; delete data.favoritePhotos; }
+    delete data._full; delete data._t;
+    // merge keeps fields this site doesn't know about (e.g. finishedChapter from the app)
+    await setDoc(doc(db, "mangas", data.id), data, { merge: true });
     showSynced();
   } catch (e) { console.error("Save failed:", e); showSyncError(); }
 }
@@ -190,9 +189,110 @@ async function saveGenresToCloud(genres) {
   catch (e) { console.error("Genres save failed:", e); }
 }
 
+// ===== LIGHT LOADING (same idea as the app) =====
+const FIELDS = ['id','title','otherTitles','genre','mangaStatus','myStatus','summary','rating','year','createdAt','favoriteChapters','finishedChapter'];
+
+function fromRest(v) {
+  if ('stringValue' in v) return v.stringValue;
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('doubleValue' in v) return v.doubleValue;
+  if ('booleanValue' in v) return v.booleanValue;
+  if ('timestampValue' in v) return v.timestampValue;
+  if ('arrayValue' in v) return (v.arrayValue.values || []).map(fromRest);
+  if ('mapValue' in v) return Object.fromEntries(Object.entries(v.mapValue.fields || {}).map(([k, x]) => [k, fromRest(x)]));
+  return null;
+}
+
+async function restGet(path) {
+  const token = await auth.currentUser.getIdToken();
+  const res = await fetch(`https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/(default)/documents/${path}`,
+    { headers: { Authorization: 'Bearer ' + token } });
+  if (!res.ok) throw new Error('Load failed: ' + res.status);
+  return res.json();
+}
+
 async function loadMangasFromCloud() {
-  const snapshot = await getDocs(MANGAS_COL);
-  return snapshot.docs.map(d => d.data());
+  const mask = FIELDS.map(f => 'mask.fieldPaths=' + f).join('&');
+  const list = [];
+  let page = '';
+  do {
+    const body = await restGet(`mangas?pageSize=100&${mask}${page}`);
+    for (const d of body.documents || []) {
+      const m = fromRest({ mapValue: d });
+      list.push({
+        ...m, id: d.name.split('/').pop(), _t: d.updateTime,
+        title: m.title || '', otherTitles: m.otherTitles || '',
+        genre: m.genre || [], favoriteChapters: m.favoriteChapters || [],
+        mangaStatus: m.mangaStatus || 'Ongoing', myStatus: m.myStatus || "Didn't start yet",
+        createdAt: m.createdAt || '', cover: '', favoritePhotos: []
+      });
+    }
+    page = body.nextPageToken ? '&pageToken=' + encodeURIComponent(body.nextPageToken) : '';
+  } while (page);
+  return list;
+}
+
+// Covers are kept in the browser, so later visits don't download them again
+const coverStore = new Promise((resolve) => {
+  const req = indexedDB.open('mangaCorner', 1);
+  req.onupgradeneeded = () => req.result.createObjectStore('covers');
+  req.onsuccess = () => resolve(req.result);
+  req.onerror = () => resolve(null);
+});
+
+async function cacheOp(mode, run) {
+  const idb = await coverStore;
+  if (!idb) return undefined;
+  return new Promise((resolve) => {
+    const r = run(idb.transaction('covers', mode).objectStore('covers'));
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => resolve(undefined);
+  });
+}
+
+function repaint() {
+  if (state.currentPage === 'home') renderHome();
+  if (state.currentPage === 'list') renderList();
+}
+
+async function hydrateCovers() {
+  const list = state.mangas;
+  for (let i = 0; i < list.length; i += 6) {
+    await Promise.all(list.slice(i, i + 6).map(async (m) => {
+      if (m._full) return;
+      try {
+        const hit = await cacheOp('readonly', s => s.get(m.id));
+        if (hit && hit.t === m._t) { m.cover = hit.cover; return; }
+        const d = await restGet(`mangas/${m.id}?mask.fieldPaths=cover`);
+        m.cover = d.fields?.cover?.stringValue || '';
+        await cacheOp('readwrite', s => s.put({ t: m._t, cover: m.cover }, m.id));
+      } catch (e) { console.warn('cover', m.id, e); }
+    }));
+    if (i % 24 === 18) repaint();
+  }
+  repaint();
+}
+
+async function refreshList() {
+  if (document.hidden || state.currentPage === 'detail' || state.currentPage === 'add') return;
+  try {
+    const fresh = await loadMangasFromCloud();
+    const old = new Map(state.mangas.map(m => [m.id, m]));
+    state.mangas = fresh.map(m => old.get(m.id)?._t === m._t ? old.get(m.id) : m);
+    await hydrateCovers();
+  } catch (e) { console.warn(e); }
+}
+
+// Short image links instead of repeating the whole picture in the page
+const blobUrls = new Map();
+function coverUrl(data) {
+  if (!data || !data.startsWith('data:')) return data || '';
+  if (!blobUrls.has(data)) {
+    const [head, b64] = data.split(',');
+    const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+    blobUrls.set(data, URL.createObjectURL(new Blob([bytes], { type: head.slice(5).split(';')[0] })));
+  }
+  return blobUrls.get(data);
 }
 
 async function loadGenresFromCloud() {
@@ -234,120 +334,6 @@ function showToast(message, type = 'success') {
 function showLoadingScreen(show) {
   const el = document.getElementById('loading-screen');
   if (el) el.style.display = show ? 'flex' : 'none';
-}
-
-// ===== MIGRATION =====
-async function migrateLocalStorageToCloud() {
-  if (localStorage.getItem('mangaCorner_migrated_to_cloud')) return;
-  const oldMangas = loadFromStorage('mangas_v2', null) || loadFromStorage('mangas', null);
-  if (oldMangas && oldMangas.length > 0 && state.mangas.length === 0) {
-    for (const manga of oldMangas) {
-      const clean = {
-        id: manga.id || `migrated_${Date.now()}_${Math.random().toString(36).slice(2,9)}`,
-        title: manga.title || '',
-        otherTitles: manga.otherTitles || '',
-        genre: manga.genre || [],
-        mangaStatus: manga.mangaStatus || 'Ongoing',
-        myStatus: manga.myStatus || "Didn't start yet",
-        summary: manga.summary || '',
-        cover: manga.cover || '',
-        rating: manga.rating ?? 0,
-        year: manga.year ?? '',
-        favoriteChapters: manga.favoriteChapters || [],
-        favoritePhotos: manga.favoritePhotos || [],
-        createdAt: manga.createdAt || new Date().toISOString(),
-      };
-      await setDoc(doc(db, "mangas", clean.id), clean);
-      state.mangas.push(clean);
-    }
-  }
-  localStorage.setItem('mangaCorner_migrated_to_cloud', 'true');
-}
-
-// ===== MIGRATE EXISTING MANGA TO NEW FORMAT =====
-async function migrateExistingMangasToNewFormat() {
-  // Check if already migrated
-  if (localStorage.getItem('mangaCorner_migrated_v3')) return;
-
-  let migratedCount = 0;
-  for (const manga of state.mangas) {
-    let needsUpdate = false;
-
-    // Add rating if missing
-    if (manga.rating === undefined || manga.rating === null) {
-      manga.rating = 0;
-      needsUpdate = true;
-    }
-
-    // Add year if missing
-    if (manga.year === undefined || manga.year === null) {
-      manga.year = '';
-      needsUpdate = true;
-    }
-
-    // Ensure mangaStatus is a string (not undefined)
-    if (!manga.mangaStatus) {
-      manga.mangaStatus = 'Ongoing';
-      needsUpdate = true;
-    }
-
-    // Ensure myStatus is a string
-    if (!manga.myStatus) {
-      manga.myStatus = "Didn't start yet";
-      needsUpdate = true;
-    }
-
-    // Ensure genre is an array
-    if (!manga.genre || !Array.isArray(manga.genre)) {
-      manga.genre = [];
-      needsUpdate = true;
-    }
-
-    // Ensure favoriteChapters is an array
-    if (!manga.favoriteChapters || !Array.isArray(manga.favoriteChapters)) {
-      manga.favoriteChapters = [];
-      needsUpdate = true;
-    }
-
-    // Ensure favoritePhotos is an array
-    if (!manga.favoritePhotos || !Array.isArray(manga.favoritePhotos)) {
-      manga.favoritePhotos = [];
-      needsUpdate = true;
-    }
-
-    // Ensure createdAt exists
-    if (!manga.createdAt) {
-      manga.createdAt = new Date().toISOString();
-      needsUpdate = true;
-    }
-
-    if (needsUpdate) {
-      await saveMangaToCloud(manga);
-      migratedCount++;
-    }
-  }
-
-  if (migratedCount > 0) {
-    showToast(`Updated ${migratedCount} manga to new format! ✨`);
-  }
-
-  localStorage.setItem('mangaCorner_migrated_v3', 'true');
-}
-
-// ===== REAL-TIME SYNC =====
-function setupRealtimeSync() {
-  onSnapshot(MANGAS_COL, (snapshot) => {
-    const incoming = snapshot.docs.map(d => ({
-      ...d.data(),
-      rating: d.data().rating ?? 0,
-      year: d.data().year ?? ''
-    }));
-    if (JSON.stringify(incoming) !== JSON.stringify(state.mangas)) {
-      state.mangas = incoming;
-      if (state.currentPage === 'home') renderHome();
-      if (state.currentPage === 'list') renderList();
-    }
-  });
 }
 
 // ===== LOCALSTORAGE FALLBACK =====
@@ -982,6 +968,7 @@ function setupAddPage() {
       mangaStatus: mangaStatusVal,
       myStatus: myStatusVal,
       summary: document.getElementById('summary').value.trim(),
+      _full: true,
       cover: state.addForm.cover,
       rating: state.addForm.rating || 0,
       year: document.getElementById('year-created').value.trim(),
@@ -1051,90 +1038,14 @@ function renderChapters(containerId, chapters, editable) {
     return;
   }
   container.innerHTML = sorted.map((ch) => `
-    <div class="item-row" data-idx="${ch.originalIdx}">
-      <div class="item-content chapter-view" data-idx="${ch.originalIdx}">
+    <div class="item-row">
+      <div class="item-content">
         <span class="item-title">Chapter ${ch.number}</span>
         <p class="item-desc">${escapeHtml(ch.reason)}</p>
       </div>
-      <div class="item-content chapter-edit hidden" data-idx="${ch.originalIdx}">
-        <input type="number" class="input chapter-edit-num" data-idx="${ch.originalIdx}" value="${ch.number}" min="1" style="width:80px;margin-bottom:0.35rem;">
-        <input type="text" class="input chapter-edit-reason" data-idx="${ch.originalIdx}" value="${escapeHtml(ch.reason)}" placeholder="Why do you love this chapter?">
-      </div>
-      <div class="chapter-actions" data-idx="${ch.originalIdx}">
-        <button class="item-edit" data-idx="${ch.originalIdx}" title="Edit">&#9998;</button>
-        <button class="item-delete" data-idx="${ch.originalIdx}" title="Remove">&#10005;</button>
-        <button class="item-save hidden" data-idx="${ch.originalIdx}" title="Save">&#10003;</button>
-        <button class="item-cancel hidden" data-idx="${ch.originalIdx}" title="Cancel">&#10005;</button>
-      </div>
+      <button class="item-delete" data-idx="${ch.originalIdx}" title="Remove">&#10005;</button>
     </div>
   `).join('');
-
-  // Edit button
-  container.querySelectorAll('.item-edit').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const idx = parseInt(btn.dataset.idx);
-      const row = container.querySelector(`.item-row[data-idx="${idx}"]`);
-      row.querySelector('.chapter-view').classList.add('hidden');
-      row.querySelector('.chapter-edit').classList.remove('hidden');
-      row.querySelector('.item-edit').classList.add('hidden');
-      row.querySelector('.item-delete').classList.add('hidden');
-      row.querySelector('.item-save').classList.remove('hidden');
-      row.querySelector('.item-cancel').classList.remove('hidden');
-      const numInput = row.querySelector('.chapter-edit-num');
-      if (numInput) numInput.focus();
-    });
-  });
-
-  // Cancel button
-  container.querySelectorAll('.item-cancel').forEach(btn => {
-    btn.addEventListener('click', () => {
-      renderChapters(containerId, chapters, editable);
-    });
-  });
-
-  // Save button
-  container.querySelectorAll('.item-save').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      const idx = parseInt(btn.dataset.idx);
-      const row = container.querySelector(`.item-row[data-idx="${idx}"]`);
-      const newNum = parseInt(row.querySelector('.chapter-edit-num').value);
-      const newReason = row.querySelector('.chapter-edit-reason').value.trim();
-
-      if (!newNum || newNum < 1) {
-        showToast('Please enter a valid chapter number! ⚠️', 'error');
-        return;
-      }
-      if (!newReason) {
-        showToast('Please enter a reason! ⚠️', 'error');
-        return;
-      }
-
-      // Check for duplicates (excluding the current chapter being edited)
-      const otherChapters = chapters.filter((_, i) => i !== idx);
-      if (isDuplicateChapter(otherChapters, newNum)) {
-        if (!confirm(`Chapter ${newNum} is already in your favorites. Save anyway?`)) return;
-      }
-
-      if (editable) {
-        chapters[idx] = { number: newNum, reason: newReason };
-        renderChapters(containerId, chapters, editable);
-        updateTabCount(containerId === 'chapters-list' ? 'tab-count-chapters' : 'detail-tab-count-chapters', chapters.length);
-        showToast('Chapter updated! ✏️');
-      } else {
-        // View mode - update manga directly
-        const manga = state.mangas.find(m => m.id === state.selectedMangaId);
-        if (manga && manga.favoriteChapters) {
-          manga.favoriteChapters[idx] = { number: newNum, reason: newReason };
-          await saveMangaToCloud(manga);
-          renderChapters(containerId, manga.favoriteChapters, false);
-          updateTabCount('detail-tab-count-chapters', manga.favoriteChapters.length);
-          showToast('Chapter updated! ✏️');
-        }
-      }
-    });
-  });
-
-  // Delete button
   container.querySelectorAll('.item-delete').forEach(btn => {
     btn.addEventListener('click', async () => {
       const idx = parseInt(btn.dataset.idx);
@@ -1503,7 +1414,7 @@ function renderList() {
         <div class="manga-card cute-card" data-manga-id="${manga.id}">
           <div class="manga-cover-wrap">
             ${manga.cover
-              ? `<img src="${manga.cover}" alt="${escapeHtml(manga.title)}" class="manga-cover">`
+              ? `<img loading="lazy" src="${coverUrl(manga.cover)}" alt="${escapeHtml(manga.title)}" class="manga-cover">`
               : `<div class="manga-cover-fallback"><svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" opacity="0.2"><path d="M2 3h6a4 4 0 014 4v14a3 3 0 00-3-3H2z"/><path d="M22 3h-6a4 4 0 00-4 4v14a3 3 0 013-3h7z"/></svg></div>`}
             <span class="manga-status-badge ${statusClass}">${manga.mangaStatus}</span>
           </div>
@@ -1899,7 +1810,28 @@ function setupDetailPage() {
   }
 }
 
-function renderDetail() {
+async function renderDetail() {
+  const id = state.selectedMangaId;
+  const m = state.mangas.find(x => x.id === id);
+  if (!m || m._full) return paintDetail();
+  const page = document.getElementById('page-detail');
+  if (page) page.style.visibility = 'hidden';
+  try {
+    const snap = await getDoc(doc(db, "mangas", id));
+    if (!snap.exists()) throw new Error('not found');
+    const d = snap.data();
+    Object.assign(m, d, { id, _full: true, rating: d.rating ?? 0, year: d.year ?? '',
+      cover: d.cover || '', favoritePhotos: d.favoritePhotos || [],
+      favoriteChapters: d.favoriteChapters || [], genre: d.genre || [] });
+    if (state.selectedMangaId !== id) return;
+    paintDetail();
+    if (page) page.style.visibility = '';
+  } catch (e) { console.error(e); showToast('Could not open this manga, check your connection', 'error'); }
+}
+
+function paintDetail() {
+  const shown = document.getElementById('page-detail');
+  if (shown) shown.style.visibility = '';
   const manga = state.mangas.find(m => m.id === state.selectedMangaId);
   if (!manga) { navigate('list'); return; }
 
@@ -2585,11 +2517,11 @@ function getShelfMangas(statusFilter) {
   });
 }
 
-function createBook3D(manga, zIndex) {
+function createBook3D(manga) {
   const hasCover = manga.cover && manga.cover.length > 100;
   const spineBg = hasCover
-    ? `linear-gradient(90deg, #5a4a40 0%, #3d2e2a 60%, #1a0f08 100%)`
-    : `linear-gradient(90deg, #4a3a30, #2a1a10)`;
+    ? `linear-gradient(90deg, #1a0f08 0%, #3d2e2a 40%, #5a4a40 100%)`
+    : `linear-gradient(90deg, #2a1a10, #4a3a30)`;
 
   // Generate a deterministic color for the spine based on title if no cover
   let spineColorClass = '';
@@ -2600,14 +2532,14 @@ function createBook3D(manga, zIndex) {
   }
 
   const coverStyle = hasCover
-    ? `background-image: url('${manga.cover}')`
+    ? `background-image: url('${coverUrl(manga.cover)}')`
     : `background: linear-gradient(135deg, ${spineColorClass || '#5a4a40'}, ${spineColorClass ? spineColorClass + 'aa' : '#3d2e2a'})`;
 
   return `
-    <div class="book-3d" data-manga-id="${manga.id}" title="${escapeHtml(manga.title)}" style="--book-z: ${zIndex || 1};">
+    <div class="book-3d" data-manga-id="${manga.id}" title="${escapeHtml(manga.title)}">
       <div class="book-front" style="${coverStyle}"></div>
       <div class="book-back"></div>
-      <div class="book-spine" style="background: ${hasCover ? spineBg : `linear-gradient(90deg, ${spineColorClass}88, ${spineColorClass}dd)`}">
+      <div class="book-spine" style="background: ${hasCover ? spineBg : `linear-gradient(90deg, ${spineColorClass}dd, ${spineColorClass}88)`}">
         <span class="book-spine-text">${escapeHtml(manga.title)}</span>
       </div>
       <div class="book-pages"></div>
@@ -2632,14 +2564,9 @@ function renderShelf(shelfId, label, dotClass, mangaList) {
     booksHtml = '<div class="empty-shelf">No manga on this shelf yet</div>';
   } else {
     // Duplicate books 4x for seamless infinite scroll
-    let bookIndex = 0;
-    const totalBooks = count * 4;
     for (let i = 0; i < 4; i++) {
       mangaList.forEach(m => {
-        // Descending z-index: earlier (left) books stack above later (right)
-        // books, so each book's right-side spine covers the next book's left edge.
-        booksHtml += createBook3D(m, totalBooks - bookIndex);
-        bookIndex++;
+        booksHtml += createBook3D(m);
       });
     }
   }
@@ -2682,8 +2609,8 @@ function renderBookshelves() {
   const dropped = getShelfMangas('dropped');
 
   renderShelf('shelf-reading', 'Currently Reading', 'reading', reading);
-  renderShelf('shelf-completed', 'Completed', 'completed', completed);
   renderShelf('shelf-planned', 'Plan to Read', 'planned', planned);
+  renderShelf('shelf-completed', 'Completed', 'completed', completed);
   renderShelf('shelf-dropped', 'Dropped', 'dropped', dropped);
 }
 
