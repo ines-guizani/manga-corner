@@ -30,7 +30,8 @@
   <!-- ===== LOADING SCREEN ===== -->
   <div id="loading-screen" style="display:none;position:fixed;inset:0;z-index:9998;background:var(--bg,#fff8f5);flex-direction:column;align-items:center;justify-content:center;gap:1rem;font-family:'Nunito',sans-serif;">
     <img src="mascot.png" alt="Loading" style="width:80px;animation:float 1.5s ease-in-out infinite;">
-    <p style="color:#e88a9a;font-weight:700;font-size:1rem;">Loading your collection... ☁️</p>
+    <p id="loading-text" style="color:#FF3D9A;font-weight:700;">Loading your collection... ☁️</p>
+    <div style="width:200px;height:8px;border-radius:8px;background:#FFD6E7;overflow:hidden"><div id="loading-bar" style="width:0;height:100%;background:#FF3D9A;transition:width .2s"></div></div>
   </div>
 
   <!-- ===== SYNC STATUS ===== -->
