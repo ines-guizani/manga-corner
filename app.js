@@ -144,6 +144,12 @@ async function loadAppData() {
     state.genres = [];
     showSyncError();
   }
+  await hydrateCovers((done, total) => {
+    const t = document.getElementById('loading-text');
+    if (t) t.textContent = `Loading covers ${done} / ${total}`;
+    const bar = document.getElementById('loading-bar');
+    if (bar) bar.style.width = (total ? done / total * 100 : 100) + '%';
+  });
   showLoadingScreen(false);
   setupNavigation();
   setupThemeToggle();
@@ -153,7 +159,7 @@ async function loadAppData() {
   setupDetailPage();
   setupLightbox();
   handleRoute();
-  hydrateCovers();
+  setupViewToggle();
   document.addEventListener('visibilitychange', refreshList);
 }
 
@@ -255,7 +261,8 @@ function repaint() {
   if (state.currentPage === 'list') renderList();
 }
 
-async function hydrateCovers() {
+async function hydrateCovers(onProgress) {
+  let done = 0, failed = 0;
   const list = state.mangas;
   for (let i = 0; i < list.length; i += 6) {
     await Promise.all(list.slice(i, i + 6).map(async (m) => {
@@ -266,11 +273,12 @@ async function hydrateCovers() {
         const d = await restGet(`mangas/${m.id}?mask.fieldPaths=cover`);
         m.cover = d.fields?.cover?.stringValue || '';
         await cacheOp('readwrite', s => s.put({ t: m._t, cover: m.cover }, m.id));
-      } catch (e) { console.warn('cover', m.id, e); }
+      } catch (e) { failed++; console.warn('cover', m.id, e); }
+      finally { onProgress?.(++done, list.length); }
     }));
-    if (i % 24 === 18) repaint();
   }
-  repaint();
+  if (failed) showToast(`${failed} covers did not load. Reload to try again.`, 'error');
+  if (!onProgress) repaint();
 }
 
 async function refreshList() {
@@ -1452,6 +1460,7 @@ function renderList() {
     });
   }
 
+  applyListView(pageItems);
   renderPagination(totalItems, currentPage, 'pagination-bottom');
 }
 
@@ -2549,69 +2558,96 @@ function createBook3D(manga) {
   `;
 }
 
-function renderShelf(shelfId, label, dotClass, mangaList) {
-  const container = document.getElementById('shelves-container');
-  if (!container) return;
+// ===== SHELVES (same behaviour as the app) =====
+const spineColors = new Map();
+function paintSpine(el, url) {
+  const set = (c) => { el.style.setProperty('--c', `rgb(${c})`); el.style.setProperty('--t', c[0]*.3 + c[1]*.59 + c[2]*.11 < 140 ? '#fff' : '#222'); };
+  if (spineColors.has(url)) return set(spineColors.get(url));
+  const img = new Image();
+  img.onload = () => {
+    const cv = document.createElement('canvas'); cv.width = cv.height = 1;
+    const cx = cv.getContext('2d'); cx.drawImage(img, 0, 0, 1, 1);
+    const c = [...cx.getImageData(0, 0, 1, 1).data].slice(0, 3);
+    spineColors.set(url, c); set(c);
+  };
+  img.src = url;
+}
 
-  const wrapper = document.createElement('div');
-  wrapper.className = 'shelf-wrapper';
-
-  const count = mangaList.length;
-  const countText = count === 1 ? '1 book' : `${count} books`;
-
-  let booksHtml = '';
-  if (count === 0) {
-    booksHtml = '<div class="empty-shelf">No manga on this shelf yet</div>';
-  } else {
-    // Duplicate books 4x for seamless infinite scroll
-    for (let i = 0; i < 4; i++) {
-      mangaList.forEach(m => {
-        booksHtml += createBook3D(m);
-      });
-    }
-  }
-
-  // Calculate scroll duration: ~3 seconds per book, min 20s, max 80s
-  const scrollDuration = Math.max(20, Math.min(80, count * 3));
-
-  wrapper.innerHTML = `
-    <div class="shelf-label">
-      <span class="shelf-label-dot ${dotClass}"></span>
-      ${label}
-      <span class="shelf-count">(${countText})</span>
-    </div>
-    <div class="shelf-track">
-      <div class="shelf-scroll ${count > 0 ? 'animating' : ''}" style="--scroll-duration: ${scrollDuration}s;">
-        ${booksHtml}
-      </div>
-    </div>
-  `;
-
-  container.appendChild(wrapper);
-
-  // Attach click listeners to books (programmatic, since navigate is in module scope)
-  wrapper.querySelectorAll('.book-3d').forEach(book => {
+// First book starts open. Tap a closed book to open it, tap the open one for details.
+function shelfRow(mangas) {
+  const row = document.createElement('div');
+  row.className = 'bk-row';
+  mangas.forEach((m, i) => {
+    const book = document.createElement('button');
+    book.className = 'bk' + (i === 0 ? ' open' : '');
+    book.setAttribute('aria-label', m.title);
+    const url = coverUrl(m.cover);
+    book.innerHTML = `<span class="bk-spine"><span>${escapeHtml(m.title)}</span></span><span class="bk-cover">${url ? `<img src="${url}" alt="">` : escapeHtml(m.title)}</span>`;
+    if (url) paintSpine(book, url);
     book.addEventListener('click', () => {
-      const id = book.dataset.mangaId;
-      if (id) navigate('detail/' + id);
+      if (book.classList.contains('open')) return navigate('detail/' + m.id);
+      row.querySelector('.open')?.classList.remove('open');
+      book.classList.add('open');
     });
+    row.appendChild(book);
   });
+  return row;
 }
 
 function renderBookshelves() {
   const container = document.getElementById('shelves-container');
   if (!container) return;
   container.innerHTML = '';
+  [['Currently Reading', 'reading', '#FF6DA8'], ['Plan to Read', 'planned', '#8B6CF6'],
+   ['Completed', 'completed', '#7EE0A3'], ['Dropped', 'dropped', '#A79BCF']].forEach(([title, key, dot]) => {
+    const list = getShelfMangas(key);
+    const section = document.createElement('section');
+    section.innerHTML = `<div class="bk-label"><i style="background:${dot}"></i>${title}<b>${list.length}</b></div>`;
+    section.appendChild(list.length ? shelfRow(list) : Object.assign(document.createElement('p'), { className: 'bk-empty', textContent: 'No manga here yet' }));
+    section.insertAdjacentHTML('beforeend', '<div class="plank"></div>');
+    container.appendChild(section);
+  });
+}
 
-  const reading = getShelfMangas('reading');
-  const completed = getShelfMangas('completed');
-  const planned = getShelfMangas('planned');
-  const dropped = getShelfMangas('dropped');
+// ===== LIST: GRID OR SHELF =====
+let listView = localStorage.getItem('mangaCorner_view') || 'shelf';
+function setupViewToggle() {
+  const grid = document.getElementById('manga-grid');
+  if (!grid || document.getElementById('view-toggle')) return;
+  const bar = document.createElement('div');
+  bar.id = 'view-toggle';
+  bar.innerHTML = '<button data-view="shelf">Shelf</button><button data-view="grid">Grid</button>';
+  const mark = () => bar.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.view === listView));
+  bar.addEventListener('click', (e) => {
+    const view = e.target.dataset.view;
+    if (!view) return;
+    listView = view; localStorage.setItem('mangaCorner_view', view); mark(); renderList();
+  });
+  mark();
+  grid.before(bar);
+  let width = window.innerWidth;
+  window.addEventListener('resize', () => {
+    if (window.innerWidth !== width && state.currentPage === 'list') { width = window.innerWidth; renderList(); }
+  });
+}
 
-  renderShelf('shelf-reading', 'Currently Reading', 'reading', reading);
-  renderShelf('shelf-planned', 'Plan to Read', 'planned', planned);
-  renderShelf('shelf-completed', 'Completed', 'completed', completed);
-  renderShelf('shelf-dropped', 'Dropped', 'dropped', dropped);
+function applyListView(items) {
+  const grid = document.getElementById('manga-grid');
+  const shelf = listView === 'shelf' && items.length > 0;
+  grid.classList.toggle('manga-grid', !shelf);
+  grid.classList.toggle('shelf-view', shelf);
+  if (!shelf) return;
+  grid.innerHTML = '';
+  const room = (grid.clientWidth || Math.min(window.innerWidth, 1100) - 32) - 40;
+  const per = Math.max(1, Math.floor((room - 116) / 40) + 1);
+  for (let i = 0; i < items.length; i += per) {
+    const box = document.createElement('div');
+    box.className = 'wood-shelf';
+    const row = shelfRow(items.slice(i, i + per));
+    if (row.children.length === per) row.classList.add('full');
+    box.append(row, Object.assign(document.createElement('div'), { className: 'plank' }));
+    grid.appendChild(box);
+  }
 }
 
 // ===== BOOK MODAL =====
